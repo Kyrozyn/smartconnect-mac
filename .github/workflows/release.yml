@@ -1,0 +1,58 @@
+name: Release macOS App
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build SmartConnectMac.app (arm64)
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift & macOS toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build SmartConnectMac.app (release)
+        run: ./Scripts/make-app.sh release
+
+      - name: Package .app archive and checksum
+        env:
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p dist
+          ARCHIVE="SmartConnectMac-${TAG_NAME}-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/SmartConnectMac.app "dist/${ARCHIVE}"
+          (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          ls -lh dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" dist/* --clobber
+          else
+            gh release create "${TAG_NAME}" dist/* \
+              --title "SmartConnectMac ${TAG_NAME}" \
+              --generate-notes
+          fi

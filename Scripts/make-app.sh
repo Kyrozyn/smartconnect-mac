@@ -4,9 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-swift build
+CONFIG="${1:-debug}"
 
-BIN_DIR="$(swift build --show-bin-path)"
+swift build -c "$CONFIG"
+
+BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
 APP_DIR="$ROOT_DIR/build/SmartConnectMac.app"
 CONTENTS="$APP_DIR/Contents"
 

@@ -41,10 +41,28 @@
 ## Requirements
 
 - macOS 15.0+ (Apple Silicon / `arm64`)
-- Swift 6.2+ (Xcode or Apple Command Line Tools)
+- Swift 6.2+ (Xcode or Apple Command Line Tools — only required if building from source)
 - Motorola phone with stock **Motorola Smart Connect** installed (over the same Wi-Fi network or USB — with optional `adb` for USB port tunneling)
 
-## Build & Run
+## Download & Install (Prebuilt `.app`)
+
+You do not need Xcode or Swift to run **SmartConnectMac**:
+
+1. Download the latest `SmartConnectMac-<version>-arm64.zip` from [GitHub Releases](https://github.com/Kyrozyn/smartconnect-mac/releases).
+2. Double-click the `.zip` file to extract **`SmartConnectMac.app`**, then drag it into **`/Applications`**.
+3. Because the prebuilt `.app` is **ad-hoc signed** (not notarized with a paid Apple Developer ID), macOS Gatekeeper will quarantine files downloaded from the internet and may report *"SmartConnectMac is damaged and can't be opened"* or *"Apple could not verify SmartConnectMac"*. Clear the quarantine attribute once before opening:
+
+```bash
+xattr -cr /Applications/SmartConnectMac.app
+open /Applications/SmartConnectMac.app
+```
+
+*(Alternatively, try opening `SmartConnectMac.app`, then go to **System Settings → Privacy & Security** and click **Open Anyway**.)*
+
+4. Look for the **phone icon** in your **macOS menu bar** (top-right; `SmartConnectMac` runs as a menu bar app rather than a Dock app).
+5. On first launch, allow the requested macOS permissions: **Local Network**, **Bluetooth**, **Notifications**, and **Keychain (`Always Allow`)**.
+
+## Build & Run (From Source)
 
 Build the `.app` bundle (compiles `SmartConnectMac` and `SmartConnectDockProxy`, generates `AppIcon.icns`, embeds `WebRTC.framework`, signs ad-hoc, and registers with LaunchServices):
 
