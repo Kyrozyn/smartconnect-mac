@@ -236,6 +236,153 @@ struct ProtocolTests {
         #expect(missingAppFmt.title == "Battery low")
         #expect(missingAppFmt.subtitle == "Phone")
     }
+
+    @Test("XDR, ONC-RPC framing and RFC 1813 fattr3 decode cleanly")
+    func nfsXDRAndRPCRoundTrip() throws {
+        var writer = XDRWriter()
+        writer.writeUInt32(42)
+        writer.writeUInt64(0x0102_0304_0506_0708)
+        writer.writeBool(true)
+        writer.writeString("hello") // 5 bytes + 3 padding
+        let encoded = writer.data
+        #expect(encoded.count == 4 + 8 + 4 + 4 + 8)
+
+        var reader = XDRReader(data: encoded)
+        #expect(try reader.readUInt32() == 42)
+        #expect(try reader.readUInt64() == 0x0102_0304_0506_0708)
+        #expect(try reader.readBool() == true)
+        #expect(try reader.readString() == "hello")
+        #expect(reader.remaining == 0)
+
+        let callFrame = ONCRPCWire.encodeCall(
+            xid: 7,
+            program: ONCRPCWire.nfsProgram,
+            version: ONCRPCWire.nfsVersion,
+            procedure: 1,
+            body: Data([0xAA, 0xBB, 0xCC, 0xDD])
+        )
+        let header = (UInt32(callFrame[0]) << 24) | (UInt32(callFrame[1]) << 16)
+            | (UInt32(callFrame[2]) << 8) | UInt32(callFrame[3])
+        #expect((header & 0x8000_0000) != 0)
+        #expect(Int(header & 0x7FFF_FFFF) == callFrame.count - 4)
+
+        var attrWriter = XDRWriter()
+        attrWriter.writeUInt32(2) // NF3DIR
+        attrWriter.writeUInt32(0o755)
+        attrWriter.writeUInt32(2) // nlink
+        attrWriter.writeUInt32(1000) // uid
+        attrWriter.writeUInt32(1000) // gid
+        attrWriter.writeUInt64(4096) // size
+        attrWriter.writeUInt64(4096) // used
+        attrWriter.writeUInt32(0) // rdev1
+        attrWriter.writeUInt32(0) // rdev2
+        attrWriter.writeUInt64(1) // fsid
+        attrWriter.writeUInt64(99) // fileid
+        attrWriter.writeUInt32(1_700_000_000) // atime sec
+        attrWriter.writeUInt32(0) // atime nsec
+        attrWriter.writeUInt32(1_700_000_123) // mtime sec
+        attrWriter.writeUInt32(0) // mtime nsec
+        attrWriter.writeUInt32(1_700_000_456) // ctime sec
+        attrWriter.writeUInt32(0) // ctime nsec
+        #expect(attrWriter.data.count == 84)
+
+        var attrReader = XDRReader(data: attrWriter.data)
+        let attr = try ONCRPCWire.decodeFattr3(&attrReader)
+        #expect(attr.type == .directory)
+        #expect(attr.size == 4096)
+        #expect(attr.fileId == 99)
+        #expect(attrReader.remaining == 0)
+    }
+
+    @Test("NFSLocalProxyServer rewrites MOUNT exports, patches XIDs, and synthesizes fallback replies")
+    func nfsProxyHelpers() async throws {
+        struct StubUpstream: NFSRPCUpstream {
+            let mountReply: Data
+            let nfsReply: Data
+
+            func currentExportPath() async -> String { "/sdcard" }
+
+            func forwardRPC(program: UInt32, version: UInt32, procedure: UInt32, args: Data) async throws -> Data {
+                if program == ONCRPCWire.mountProgram && procedure == 1 {
+                    var argReader = XDRReader(data: args)
+                    let requestedPath = try argReader.readString()
+                    #expect(requestedPath == "/sdcard")
+                    return mountReply
+                }
+                if program == ONCRPCWire.nfsProgram {
+                    return nfsReply
+                }
+                return NFSLocalProxyServer.encodeAcceptedReply(xid: 99, acceptStat: 3)
+            }
+        }
+
+        // Build MNT3_OK reply from phone with empty auth_flavors.
+        var mntBody = XDRWriter()
+        mntBody.writeUInt32(0) // MNT3_OK
+        mntBody.writeOpaque(Data([0x01, 0x02, 0x03, 0x04]))
+        mntBody.writeUInt32(0) // 0 flavors
+        let upstreamMountReply = NFSLocalProxyServer.encodeAcceptedReply(xid: 777, acceptStat: 0, body: mntBody.data)
+
+        // Build PROC_UNAVAIL reply for FSINFO.
+        let upstreamFSInfoUnavail = NFSLocalProxyServer.encodeAcceptedReply(xid: 888, acceptStat: 3)
+
+        let upstream = StubUpstream(mountReply: upstreamMountReply, nfsReply: upstreamFSInfoUnavail)
+        let proxy = NFSLocalProxyServer(upstream: upstream, exportAlias: "/Phone - Moto")
+
+        // Strip 4-byte record marker from encodeCall because handleRawCall expects unframed ONC-RPC payload.
+        var mntReqArg = XDRWriter()
+        mntReqArg.writeString("/Phone - Moto")
+        let framedMntCall = ONCRPCWire.encodeCall(
+            xid: 1234,
+            program: ONCRPCWire.mountProgram,
+            version: ONCRPCWire.mountVersion,
+            procedure: 1,
+            body: mntReqArg.data
+        )
+        let mntReply = try #require(await proxy.handleRawCall(Data(framedMntCall.dropFirst(4))))
+        var r = try ONCRPCWire.parseReplyHeader(from: mntReply, expectedXid: 1234)
+        #expect(try r.readUInt32() == 0) // MNT3_OK
+        #expect(try r.readOpaque() == Data([0x01, 0x02, 0x03, 0x04]))
+        let flavorCount = try r.readUInt32()
+        #expect(flavorCount == 2)
+        #expect(try r.readUInt32() == 1) // AUTH_SYS
+        #expect(try r.readUInt32() == 0) // AUTH_NONE
+
+        // Verify FSINFO fallback synthesis.
+        var fsinfoArg = XDRWriter()
+        fsinfoArg.writeOpaque(Data([0x01, 0x02, 0x03, 0x04]))
+        let framedFSInfo = ONCRPCWire.encodeCall(
+            xid: 5678,
+            program: ONCRPCWire.nfsProgram,
+            version: ONCRPCWire.nfsVersion,
+            procedure: 19,
+            body: fsinfoArg.data
+        )
+        let fsinfoReply = try #require(await proxy.handleRawCall(Data(framedFSInfo.dropFirst(4))))
+        var fsr = try ONCRPCWire.parseReplyHeader(from: fsinfoReply, expectedXid: 5678)
+        #expect(try fsr.readUInt32() == 0) // NFS3_OK
+        #expect(try fsr.readBool() == false) // post_op_attr
+        #expect(try fsr.readUInt32() == 65_536) // rtmax
+
+        // Verify NetFS nfs:// URL builder.
+        let url = try #require(PhoneFilesService.makeNetFSURL(port: 55123, volumeName: "Phone - Moto"))
+        #expect(url.absoluteString == "nfs://127.0.0.1/Phone%20-%20Moto?options=vers=3,tcp,port=55123,mountport=55123,nolocks,noresvport,soft,intr,rsize=65536,wsize=65536,noowners")
+    }
+
+    @Test("NetworkPolicyAddresses builds wifi, usb and usb_proxy policy entries")
+    func networkPolicyLayout() {
+        let policies = NetworkPolicyAddresses(
+            wifi: ["192.168.1.10"],
+            usb: ["172.20.10.2"],
+            usbProxy: ["127.0.0.1"]
+        )
+        #expect(policies.allAddresses == ["192.168.1.10", "172.20.10.2", "127.0.0.1"])
+        let array = policies.policiesArray()
+        #expect(array.count == 3)
+        #expect(array[0]["wifi"] == ["192.168.1.10"])
+        #expect(array[1]["usb"] == ["172.20.10.2"])
+        #expect(array[2]["usb_proxy"] == ["127.0.0.1"])
+    }
 }
 
 private actor MockHandler: ServiceHandler {

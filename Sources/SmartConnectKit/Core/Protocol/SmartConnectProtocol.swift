@@ -69,6 +69,8 @@ public struct ServiceID: RawRepresentable, Hashable, Sendable, Codable, Expressi
     public static let deviceStatus: ServiceID = 25
     /// Notifications of apps not on the show list (mostly removals).
     public static let notificationsOther: ServiceID = 37
+    /// File Station: NFSv3 handshake (`cmd=1001`) and status checks (`cmd=2006/2007`).
+    public static let fileStation: ServiceID = 168
 }
 
 // MARK: - Peer constants (what we claim to be)

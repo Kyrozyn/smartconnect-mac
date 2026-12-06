@@ -21,16 +21,17 @@ public actor BLEWakeService {
     }
 
     public func wake(phone: PairedPhone, token: InviteToken, controlPort: UInt16,
+                     includeADBProxy: Bool = false,
                      timeout: Duration = .seconds(30)) async throws(TransportError)
     {
-        let ips = NetworkInterfaces.lanIPv4Addresses()
-        guard !ips.isEmpty else {
-            throw .connectionFailed("no active LAN IPv4 interface for BLE invite")
+        let policyAddrs = NetworkInterfaces.policyAddresses(includeADBProxy: includeADBProxy)
+        guard !policyAddrs.isEmpty else {
+            throw .connectionFailed("no active LAN or USB interface for BLE invite")
         }
         let inviteFrame: Data
         do {
             inviteFrame = try DiscoveryInvite(identity: identity, token: token, port: controlPort,
-                                              lanAddresses: ips).sealed(by: identity, key: phone.key)
+                                              policies: policyAddrs.policiesArray()).sealed(by: identity, key: phone.key)
         } catch {
             throw .sendFailed("BLE invite seal failed: \(error)")
         }

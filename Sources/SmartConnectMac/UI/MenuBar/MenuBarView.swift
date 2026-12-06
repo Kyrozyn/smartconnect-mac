@@ -50,6 +50,8 @@ public struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 330)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(MenuBarWindowSizer())
         .task {
             model.startIfNeeded()
             await model.refreshNotificationStatus()
@@ -72,6 +74,28 @@ public struct MenuBarView: View {
                     .lineLimit(2)
             }
             Spacer()
+            if model.status.isConnected {
+                Label(model.connectionTransport.rawValue, systemImage: transportIcon)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: .capsule)
+            } else if model.adbUSBConnected {
+                Label("USB", systemImage: "cable.connector")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: .capsule)
+            }
+        }
+    }
+
+    private var transportIcon: String {
+        switch model.connectionTransport {
+        case .wifi: "wifi"
+        case .directWifi: "personalhotspot"
+        case .usb: "cable.connector"
         }
     }
 
@@ -160,6 +184,51 @@ public struct MenuBarView: View {
                 .controlSize(.small)
                 .disabled(!model.status.isConnected)
             }
+
+            VStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    Button {
+                        model.openPhoneFilesInFinder()
+                    } label: {
+                        switch model.mountState {
+                        case .mounting:
+                            Label("Connecting Finder…", systemImage: "folder")
+                                .frame(maxWidth: .infinity)
+                        case .mounted:
+                            Label("Open in Finder", systemImage: "folder.fill")
+                                .frame(maxWidth: .infinity)
+                        case .error:
+                            Label("Retry Finder Mount", systemImage: "folder.badge.questionmark")
+                                .frame(maxWidth: .infinity)
+                        case .unmounted:
+                            Label("Phone Files", systemImage: "folder")
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!model.status.isConnected || model.mountState == .mounting)
+
+                    if case .mounted = model.mountState {
+                        Button {
+                            model.unmountPhoneFiles()
+                        } label: {
+                            Image(systemName: "eject.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Unmount phone storage from Finder")
+                    }
+                }
+
+                if case .error(let msg) = model.mountState {
+                    Text(msg)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(2)
+                }
+            }
         }
     }
 
@@ -209,6 +278,10 @@ public struct MenuBarView: View {
             Toggle("Mirror Notifications", isOn: Binding(
                 get: { model.notificationMirrorEnabled },
                 set: { model.setNotificationsEnabled($0) }
+            ))
+            Toggle("Auto-mount Files in Finder", isOn: Binding(
+                get: { model.autoMountFilesEnabled },
+                set: { model.setAutoMountFiles($0) }
             ))
             if model.notificationMirrorEnabled && model.notificationAuthStatus != .authorized {
                 notificationPermissionBanner
@@ -328,7 +401,7 @@ public struct MenuBarView: View {
                     }
                 }
             }
-            .frame(height: 300)
+            .frame(height: 240)
         }
     }
 
@@ -379,6 +452,63 @@ public struct MenuBarView: View {
                 NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q")
+        }
+    }
+}
+
+private struct MenuBarWindowSizer: NSViewRepresentable {
+    func makeNSView(context: Context) -> SizerView {
+        SizerView()
+    }
+
+    func updateNSView(_ nsView: SizerView, context: Context) {
+        nsView.scheduleResize()
+    }
+
+    @MainActor
+    final class SizerView: NSView {
+        private var resizeScheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleResize()
+        }
+
+        override func layout() {
+            super.layout()
+            scheduleResize()
+        }
+
+        func scheduleResize() {
+            guard !resizeScheduled else { return }
+            resizeScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.resizeScheduled = false
+                self.applyWindowSize()
+            }
+        }
+
+        private func applyWindowSize() {
+            guard let window else { return }
+            let contentSize = bounds.size
+            guard contentSize.width > 10, contentSize.height > 10 else { return }
+
+            let targetRect = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize))
+            let maxHeight = (window.screen?.visibleFrame.height ?? 900) - 24
+            let targetHeight = min(targetRect.height, maxHeight)
+
+            let currentFrame = window.frame
+            if abs(currentFrame.height - targetHeight) > 1.5 || abs(currentFrame.width - targetRect.width) > 1.5 {
+                let newY = currentFrame.maxY - targetHeight
+                let newFrame = NSRect(
+                    x: currentFrame.origin.x,
+                    y: newY,
+                    width: targetRect.width,
+                    height: targetHeight
+                )
+                window.setFrame(newFrame, display: true)
+            }
         }
     }
 }

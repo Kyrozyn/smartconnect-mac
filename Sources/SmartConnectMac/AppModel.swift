@@ -50,6 +50,10 @@ public final class AppModel {
     public var selectedSettingsTab: SettingsTab = .about
     public var testNotificationFeedback: String?
     public var testNotificationSucceeded: Bool?
+    public var connectionTransport: ConnectionTransport = .wifi
+    public var mountState: PhoneMountState = .unmounted
+    public var autoMountFilesEnabled = true
+    public var adbUSBConnected = false
     public var iconRevision = 0
 
     public let mirrorService: ScreenMirrorService
@@ -57,9 +61,12 @@ public final class AppModel {
     private let notificationService: NotificationService
     private let multiplexer: ServiceMultiplexer
     private let pairingStore: PairingStore
+    private let usbTransport = USBTransportService()
     private var server: SmartConnectServer?
     private var mdnsDiscovery: MDNSDiscoveryService?
     private var bleWake: BLEWakeService?
+    private var filesService: PhoneFilesService?
+    private var pendingOpenFinderOnMount = false
     private var sessionBridges: [Int64: WebRTCSessionBridge] = [:]
     private var sessionWindows: [Int64: NSWindow] = [:]
     private var sessionProxyBundleIDs: [Int64: String] = [:]
@@ -204,6 +211,53 @@ public final class AppModel {
 
     public func terminateAllDockProxies() {
         PhoneAppDockPinner.terminateAllManagedProxies(bundleIDs: Set(sessionProxyBundleIDs.values))
+        filesService?.emergencyUnmountSync()
+    }
+
+    public func openPhoneFilesInFinder() {
+        switch mountState {
+        case .mounted(let url, _):
+            openFolderInFinder(url)
+        case .mounting:
+            pendingOpenFinderOnMount = true
+        case .unmounted, .error:
+            pendingOpenFinderOnMount = true
+            mountPhoneFiles()
+        }
+    }
+
+    private func openFolderInFinder(_ url: URL) {
+        let path = url.path
+        Task.detached {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            proc.arguments = [path]
+            try? proc.run()
+            proc.waitUntilExit()
+        }
+    }
+
+    public func mountPhoneFiles() {
+        guard let filesService else { return }
+        Task {
+            await filesService.mountNow()
+        }
+    }
+
+    public func unmountPhoneFiles() {
+        pendingOpenFinderOnMount = false
+        guard let filesService else { return }
+        Task {
+            await filesService.unmount()
+        }
+    }
+
+    public func setAutoMountFiles(_ enabled: Bool) {
+        autoMountFilesEnabled = enabled
+        guard let filesService else { return }
+        Task {
+            await filesService.setAutoMount(enabled)
+        }
     }
 
     public func handleIncomingURL(_ url: URL) {
@@ -260,12 +314,21 @@ public final class AppModel {
         Task {
             do {
                 let identity = try DeviceIdentity.loadOrCreate()
+                let files = PhoneFilesService(identity: identity, usbTransport: usbTransport)
+                self.filesService = files
+
                 await multiplexer.register(clipboardService)
                 await multiplexer.register(notificationService)
                 await multiplexer.register(mirrorService)
+                await multiplexer.register(files)
 
                 let srv = SmartConnectServer(identity: identity, pairingStore: pairingStore,
                                              multiplexer: multiplexer)
+                let usb = usbTransport
+                await srv.setTransportProviders(
+                    includeADBProxy: { await usb.isADBReady() },
+                    hotspotActive: { false }
+                )
                 let mdns = MDNSDiscoveryService(identity: identity, pairingStore: pairingStore)
                 let ble = BLEWakeService(identity: identity)
 
@@ -275,9 +338,12 @@ public final class AppModel {
 
                 observeServerEvents(srv)
                 observeMirrorEvents()
+                observeFilesEvents(files)
+                observeUSBTransportEvents()
 
                 try await srv.start()
                 await mdns.start()
+                await usb.start()
                 refreshQR()
 
                 Task {
@@ -292,7 +358,8 @@ public final class AppModel {
     public func refreshQR() {
         guard let server else { return }
         Task {
-            if let (_, payload) = try? await server.rotatePairingToken() {
+            let includeADB = await usbTransport.isADBReady()
+            if let (_, payload) = try? await server.rotatePairingToken(includeADBProxy: includeADB) {
                 qrPayload = payload
             }
         }
@@ -455,6 +522,7 @@ public final class AppModel {
 
         let token = await server.validInviteToken()
         let port = await server.port
+        let includeADB = await usbTransport.isADBReady()
         var inviteSent = false
 
         if let mdns = mdnsDiscovery {
@@ -464,7 +532,8 @@ public final class AppModel {
             if let host, let mdnsPort {
                 do {
                     try await mdns.sendInvite(to: phone, host: host, port: mdnsPort,
-                                              token: token, controlPort: port)
+                                              token: token, controlPort: port,
+                                              includeADBProxy: includeADB)
                     inviteSent = true
                 } catch {
                     // Fall through to BLE wake when the phone app is backgrounded.
@@ -474,7 +543,8 @@ public final class AppModel {
 
         if !inviteSent, !status.isConnected, let ble = bleWake {
             do {
-                try await ble.wake(phone: phone, token: token, controlPort: port)
+                try await ble.wake(phone: phone, token: token, controlPort: port,
+                                   includeADBProxy: includeADB)
                 inviteSent = true
             } catch {
                 if showErrors {
@@ -532,11 +602,12 @@ public final class AppModel {
                     if !status.isConnected {
                         status = .listening(port: port)
                     }
-                case .connected(let phone):
+                case .connected(let phone, let transport):
                     reconnectTask?.cancel()
                     reconnectTask = nil
                     wakeResetTask?.cancel()
                     wakeResetTask = nil
+                    connectionTransport = transport
                     status = .connected(phone)
                     showingQR = false
                     pairedPhones = pairingStore.all
@@ -555,6 +626,45 @@ public final class AppModel {
                     }
                 case .error(let msg):
                     status = .error(msg)
+                }
+            }
+        }
+        eventTasks.append(task)
+    }
+
+    private func observeFilesEvents(_ files: PhoneFilesService) {
+        let task = Task {
+            for await state in await files.events() {
+                mountState = state
+                if case .mounted(let url, _) = state, pendingOpenFinderOnMount {
+                    pendingOpenFinderOnMount = false
+                    openFolderInFinder(url)
+                } else if case .error = state {
+                    pendingOpenFinderOnMount = false
+                }
+            }
+        }
+        eventTasks.append(task)
+    }
+
+    private func observeUSBTransportEvents() {
+        let task = Task {
+            for await event in await usbTransport.events() {
+                switch event {
+                case .adbDeviceConnected:
+                    adbUSBConnected = true
+                    refreshQR()
+                    if !status.isConnected, let first = pairedPhones.first, !first.userDisconnected {
+                        wakePhone(first)
+                    }
+                case .adbDeviceDisconnected:
+                    adbUSBConnected = false
+                    refreshQR()
+                case .networkPathChanged:
+                    refreshQR()
+                    if !status.isConnected, let first = pairedPhones.first, !first.userDisconnected {
+                        wakePhone(first)
+                    }
                 }
             }
         }

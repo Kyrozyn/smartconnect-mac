@@ -1,11 +1,23 @@
 # SmartConnectMac
 
-A native macOS menu bar companion for the stock, unmodified **Motorola Smart Connect** Android app, written in Swift 6.2 with SwiftUI, AppKit, Network, CoreBluetooth, UserNotifications, and WebRTC + Metal.
+**Motorola Smart Connect (formerly Ready For) client for macOS.** A native Apple Silicon macOS menu bar app for the stock, unmodified **Motorola Smart Connect** Android app — enabling wireless & USB screen mirroring, app streaming, Virtual Phone, Mobile Desktop, native Dock integration, two-way clipboard sync, notification mirroring, and seamless Finder phone storage mounting via NFSv3, written in Swift 6.2 with SwiftUI, AppKit, Network, CoreBluetooth, NetFS, UserNotifications, and WebRTC + Metal.
 
 > **Unofficial project.** Not affiliated with, endorsed by or sponsored by Motorola or Lenovo. See the [disclaimer](#disclaimer).
 
+## Screenshots
+
+| Connected & Phone Apps | QR Pairing |
+| :---: | :---: |
+| <img src="docs/screenshots/menubar-connected.png" alt="SmartConnectMac Connected Menu Bar" width="320" /> | <img src="docs/screenshots/menubar-pairing.png" alt="SmartConnectMac QR Pairing" width="320" /> |
+
 ## Features
 
+- **Multi-Transport Connectivity (Wi-Fi & USB)**
+  - Supports local **Wi-Fi** (including a manual mobile hotspot already joined by both devices) and automatic **USB** connections (USB tethering/Ethernet interface detection and `adb reverse` / `adb forward` port tunneling).
+  - Displays the active transport badge (`Wi-Fi` or `USB`) directly in the menu bar header.
+- **Phone Files in macOS Finder (Service 168 + Native NFSv3)**
+  - Performs the File Station handshake (`Service 168`, `cmd=1001`), connects over fingerprint-pinned mutual-TLS NFSv3 (`NFSv3Client`), and exposes a localhost ONC-RPC proxy (`NFSLocalProxyServer`) so macOS mounts **`Phone - <DeviceName>`** natively via `NetFS` (`nfs://`) without third-party FUSE or kernel extensions.
+  - Auto-mounts seamlessly when the phone connects (configurable via **Auto-mount Files in Finder**) with quick **Open in Finder** and eject controls.
 - **QR Pairing & TLS Control Channel**
   - Listens on TCP port `52020` over TLS WebSocket and pairs using `motorolardpconnection` QR payloads (`wsData.serviceId = 19`).
   - Persists device TLS identities and paired phone keys in the macOS Keychain.
@@ -30,7 +42,7 @@ A native macOS menu bar companion for the stock, unmodified **Motorola Smart Con
 
 - macOS 15.0+ (Apple Silicon / `arm64`)
 - Swift 6.2+ (Xcode or Apple Command Line Tools)
-- Motorola phone with stock **Motorola Smart Connect** installed on the same local Wi-Fi network
+- Motorola phone with stock **Motorola Smart Connect** installed (over the same Wi-Fi network or USB — with optional `adb` for USB port tunneling)
 
 ## Build & Run
 
@@ -68,25 +80,28 @@ swift test -Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/us
 ```text
 SmartConnectMac/
 ├── Package.swift
+├── docs/
+│   └── screenshots/              # Menu bar & QR pairing screenshots
 ├── Scripts/
 │   ├── generate-app-icon.swift   # Renders multi-resolution AppIcon.icns
 │   └── make-app.sh               # Builds & bundles SmartConnectMac.app + Dock proxy helper
 ├── Sources/
 │   ├── SmartConnectKit/          # Protocol, security, discovery, transport & feature actors
 │   │   ├── Core/
-│   │   │   ├── Discovery/        # mDNS (_readyformdns._tcp) & BLE wake (0x5246)
+│   │   │   ├── Discovery/        # mDNS (_readyformdns._tcp), BLE wake (0x5246) & USB/ADB monitor
 │   │   │   ├── Pairing/          # Keychain paired-device store & QR payload builder
 │   │   │   ├── Protocol/         # Envelope multiplexer, discovery frames, manager messages
 │   │   │   ├── Security/         # DER helpers, Keychain TLS identity, nonce IDs
 │   │   │   └── Transport/        # Network.framework TLS WebSocket server on TCP 52020
 │   │   └── Features/
 │   │       ├── Clipboard/        # Service 9 two-way clipboard sync
+│   │       ├── Files/            # Service 168, mutual-TLS NFSv3 client, local NFS proxy & Finder mount
 │   │       ├── Mirroring/        # WebRTC/Metal view, Service 15/16/17, fex icons, icon renderer
 │   │       └── Notifications/    # Services 5 & 37 mirroring, quick reply & icon attachments
 │   ├── SmartConnectMac/          # MenuBarExtra SwiftUI app, AppModel, Dock pinner & windows
 │   └── SmartConnectDockProxy/    # Lightweight per-session Dock app proxy ("Phone - <AppName>")
 └── Tests/
-    └── SmartConnectKitTests/     # Wire protocol, crypto vector, ZIP/fex & icon unit tests
+    └── SmartConnectKitTests/     # Wire protocol, crypto vector, NFS proxy, ZIP/fex & icon unit tests
 ```
 
 ## Scope & Acknowledgements

@@ -95,11 +95,15 @@ public struct DiscoveryInvite: Encodable, Sendable {
     let type = PeerConstants.typePC
 
     public init(identity: DeviceIdentity, token: InviteToken, port: UInt16, lanAddresses: [String]) {
+        self.init(identity: identity, token: token, port: port, policies: [["wifi": lanAddresses]])
+    }
+
+    public init(identity: DeviceIdentity, token: InviteToken, port: UInt16, policies: [[String: [String]]]) {
         deviceId = identity.nonceId
         deviceName = identity.deviceName
         fp = identity.tls.fingerprintBase64
         self.token = token.value
-        policies = [["wifi": lanAddresses]]
+        self.policies = policies
         wsPort = port
     }
 

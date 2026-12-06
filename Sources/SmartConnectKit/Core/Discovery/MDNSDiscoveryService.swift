@@ -55,17 +55,18 @@ public actor MDNSDiscoveryService {
     /// Pushes a sealed `cmd 1` invite to the phone's `/readyfor/mdns` WebSocket endpoint.
     /// The phone then dials back to our control port (52020) within ~0.2 s.
     public func sendInvite(to phone: PairedPhone, host: String, port: UInt16,
-                           token: InviteToken, controlPort: UInt16) async throws(TransportError)
+                           token: InviteToken, controlPort: UInt16,
+                           includeADBProxy: Bool = false) async throws(TransportError)
     {
-        let ips = NetworkInterfaces.lanIPv4Addresses()
-        guard !ips.isEmpty else {
-            throw .connectionFailed("no active LAN IPv4 interface")
+        let policyAddrs = NetworkInterfaces.policyAddresses(includeADBProxy: includeADBProxy)
+        guard !policyAddrs.isEmpty else {
+            throw .connectionFailed("no active LAN or USB interface")
         }
 
         let sealedFrame: Data
         do {
             sealedFrame = try DiscoveryInvite(identity: identity, token: token, port: controlPort,
-                                              lanAddresses: ips).sealed(by: identity, key: phone.key)
+                                              policies: policyAddrs.policiesArray()).sealed(by: identity, key: phone.key)
         } catch {
             throw .sendFailed("invite seal failed: \(error)")
         }

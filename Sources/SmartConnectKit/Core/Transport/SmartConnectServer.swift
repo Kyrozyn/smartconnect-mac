@@ -9,7 +9,7 @@ import Security
 
 public enum ServerEvent: Sendable {
     case listening(port: UInt16)
-    case connected(PairedPhone)
+    case connected(PairedPhone, transport: ConnectionTransport)
     case disconnected(realDeviceId: String, reason: String)
     case error(String)
 }
@@ -97,6 +97,8 @@ public actor SmartConnectServer {
     private var activeSession: ControlSession?
     private var activeSessionTask: Task<Void, Never>?
     private var eventContinuations: [UUID: AsyncStream<ServerEvent>.Continuation] = [:]
+    private var includeADBProxyProvider: (@Sendable () async -> Bool)?
+    private var hotspotActiveProvider: (@Sendable () async -> Bool)?
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor {
         NetworkExecutor.queue.asUnownedSerialExecutor()
@@ -133,12 +135,23 @@ public actor SmartConnectServer {
         }
     }
 
+    /// Configures optional callbacks to include USB ADB proxy policies and classify Direct Wi-Fi sessions.
+    public func setTransportProviders(
+        includeADBProxy: (@Sendable () async -> Bool)?,
+        hotspotActive: (@Sendable () async -> Bool)?
+    ) {
+        self.includeADBProxyProvider = includeADBProxy
+        self.hotspotActiveProvider = hotspotActive
+    }
+
     /// Generates a fresh invite token (180 s TTL) and encodes the QR payload string.
-    public func rotatePairingToken(ttl: Duration = .seconds(180)) throws(ProtocolError) -> (InviteToken, String) {
+    public func rotatePairingToken(includeADBProxy: Bool = false, ttl: Duration = .seconds(180))
+        throws(ProtocolError) -> (InviteToken, String)
+    {
         let token = InviteToken.make(ttl: ttl)
         currentToken = token
-        let ips = NetworkInterfaces.lanIPv4Addresses()
-        let qr = try PairingQRPayload(identity: identity, token: token, port: port, lanAddresses: ips).qrString()
+        let policies = NetworkInterfaces.policyAddresses(includeADBProxy: includeADBProxy).policiesArray()
+        let qr = try PairingQRPayload(identity: identity, token: token, port: port, policies: policies).qrString()
         return (token, qr)
     }
 
@@ -313,10 +326,12 @@ public actor SmartConnectServer {
         else { return }
 
         let token = validInviteToken()
-        let ips = NetworkInterfaces.lanIPv4Addresses()
-        guard !ips.isEmpty,
+        let includeADB = await (includeADBProxyProvider?() ?? false)
+        let policyAddrs = NetworkInterfaces.policyAddresses(includeADBProxy: includeADB)
+        guard !policyAddrs.isEmpty,
               let sealedInvite = try? DiscoveryInvite(identity: identity, token: token, port: port,
-                                                      lanAddresses: ips).sealed(by: identity, key: phone.key)
+                                                      policies: policyAddrs.policiesArray())
+                .sealed(by: identity, key: phone.key)
         else { return }
 
         try? await ws.sendBinary(sealedInvite)
@@ -393,7 +408,15 @@ public actor SmartConnectServer {
         }
 
         await multiplexer.linkDidVerify(session)
-        emit(.connected(phone))
+        let localIP = await session.localAddress()
+        let remoteIP = await session.remoteAddress()
+        let isHotspot = await (hotspotActiveProvider?() ?? false)
+        let transport = NetworkInterfaces.classifyTransport(
+            localIP: localIP,
+            remoteIP: remoteIP,
+            hotspotActive: isHotspot
+        )
+        emit(.connected(phone, transport: transport))
 
         let keepaliveTask = Task { [weak session] in
             while !Task.isCancelled {

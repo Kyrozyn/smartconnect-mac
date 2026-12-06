@@ -51,13 +51,25 @@ public struct PairingQRPayload: Encodable, Sendable {
                 bleAddress: String = "")
     {
         self.init(
+            identity: identity,
+            token: token,
+            port: port,
+            policies: [["wifi": lanAddresses]],
+            bleAddress: bleAddress
+        )
+    }
+
+    public init(identity: DeviceIdentity, token: InviteToken, port: UInt16, policies: [[String: [String]]],
+                bleAddress: String = "")
+    {
+        self.init(
             deviceId: identity.nonceId,
             realDeviceId: identity.realDeviceId,
             deviceName: identity.deviceName,
             fingerprintBase64: identity.tls.fingerprintBase64,
             token: token,
             port: port,
-            lanAddresses: lanAddresses,
+            policies: policies,
             bleAddress: bleAddress
         )
     }
@@ -65,12 +77,27 @@ public struct PairingQRPayload: Encodable, Sendable {
     public init(deviceId: String, realDeviceId: String, deviceName: String, fingerprintBase64: String,
                 token: InviteToken, port: UInt16, lanAddresses: [String], bleAddress: String = "")
     {
+        self.init(
+            deviceId: deviceId,
+            realDeviceId: realDeviceId,
+            deviceName: deviceName,
+            fingerprintBase64: fingerprintBase64,
+            token: token,
+            port: port,
+            policies: [["wifi": lanAddresses]],
+            bleAddress: bleAddress
+        )
+    }
+
+    public init(deviceId: String, realDeviceId: String, deviceName: String, fingerprintBase64: String,
+                token: InviteToken, port: UInt16, policies: [[String: [String]]], bleAddress: String = "")
+    {
         let device = Device(deviceId: deviceId, realDeviceId: realDeviceId,
                             deviceName: deviceName, bleAddress: bleAddress)
         wsData = WSData(deviceId: deviceId, realDeviceId: realDeviceId,
                         deviceName: deviceName, token: token.value,
                         fp: fingerprintBase64, wsPort: port,
-                        policies: [["wifi": lanAddresses]], bleAddress: bleAddress, device: device)
+                        policies: policies, bleAddress: bleAddress, device: device)
     }
 
     /// The exact string to encode in the QR code.
