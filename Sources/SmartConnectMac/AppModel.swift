@@ -515,6 +515,22 @@ public final class AppModel {
         }
     }
 
+    public func disconnectPhone() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        wakeResetTask?.cancel()
+        wakeResetTask = nil
+        pendingOpenFinderOnMount = false
+        for (_, window) in sessionWindows {
+            window.close()
+        }
+        sessionWindows.removeAll()
+        Task {
+            await filesService?.unmount()
+            await server?.disconnectCurrentSession()
+        }
+    }
+
     private func performWake(_ phone: PairedPhone, showErrors: Bool) async {
         guard let server, !status.isConnected else { return }
         wakeResetTask?.cancel()

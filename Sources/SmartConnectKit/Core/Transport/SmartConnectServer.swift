@@ -240,6 +240,16 @@ public actor SmartConnectServer {
         listener = nil
     }
 
+    /// Manually disconnects the currently connected phone without stopping the server listener.
+    public func disconnectCurrentSession() async {
+        guard let session = activeSession else { return }
+        pairingStore.update(session.phone.realDeviceId) { $0.userDisconnected = true }
+        activeSessionTask?.cancel()
+        activeSessionTask = nil
+        activeSession = nil
+        await session.close()
+    }
+
     private static func makeMDNSTXTRecord(identity: DeviceIdentity) -> NWTXTRecord {
         let timestamp = String(Int64(Date().timeIntervalSince1970))
         return NWTXTRecord([

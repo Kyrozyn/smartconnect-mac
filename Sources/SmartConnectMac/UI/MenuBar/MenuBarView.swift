@@ -448,6 +448,15 @@ public struct MenuBarView: View {
 
             Spacer()
 
+            if model.status.isConnected {
+                Button("Disconnect") {
+                    model.disconnectPhone()
+                }
+                .buttonStyle(.bordered)
+                .tint(.red)
+                .help("Disconnect from the current phone")
+            }
+
             Button("Quit") {
                 NSApplication.shared.terminate(nil)
             }
