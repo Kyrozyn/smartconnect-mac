@@ -2,6 +2,8 @@
 
 A native macOS menu bar companion for the stock, unmodified **Motorola Smart Connect** Android app, written in Swift 6.2 with SwiftUI, AppKit, Network, CoreBluetooth, UserNotifications, and WebRTC + Metal.
 
+> **Unofficial project.** Not affiliated with, endorsed by or sponsored by Motorola or Lenovo. See the [disclaimer](#disclaimer).
+
 ## Features
 
 - **QR Pairing & TLS Control Channel**
@@ -92,3 +94,9 @@ SmartConnectMac/
 - Wire protocol compatibility is based on [smartconnect-linux](https://github.com/rudrahnpatel/smartconnect-linux).
 - WebRTC transport uses [stasel/WebRTC](https://github.com/stasel/WebRTC).
 - Virtual Webcam and Cross Control are currently out of scope.
+
+## Disclaimer
+
+SmartConnectMac is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Motorola or Lenovo. Motorola, Smart Connect, Ready For, Apple, macOS, and related names or trademarks belong to their respective owners and are mentioned solely to describe compatibility.
+
+This project exists for interoperability between macOS and the stock Motorola Smart Connect Android app based on open protocol documentation. This repository contains no Motorola or Lenovo source code or binaries. The software is provided as-is at your own risk, and future updates to the phone app may affect or break compatibility.
