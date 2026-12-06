@@ -110,6 +110,10 @@ SmartConnectMac/
 - WebRTC transport uses [stasel/WebRTC](https://github.com/stasel/WebRTC).
 - Virtual Webcam and Cross Control are currently out of scope.
 
+## License
+
+SmartConnectMac is open source software released under the [MIT License](LICENSE).
+
 ## Disclaimer
 
 SmartConnectMac is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Motorola or Lenovo. Motorola, Smart Connect, Ready For, Apple, macOS, and related names or trademarks belong to their respective owners and are mentioned solely to describe compatibility.
