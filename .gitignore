@@ -1,0 +1,26 @@
+# Swift Package Manager & build artifacts
+.build/
+.swiftpm/
+build/
+DerivedData/
+
+# Xcode & IDE files
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.moved-aside
+.vscode/
+.idea/
+
+# Generated app icon binary (rebuilt by Scripts/make-app.sh)
+Sources/SmartConnectMac/Resources/AppIcon.icns
+
+# macOS & temporary files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+*.swp
+*.swo
+*~
+*.log
